@@ -45,8 +45,13 @@
   transition: all var(--transition-fast);
 }
 
-.sso-btn:hover {
+.sso-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--accent-sky);
   color: var(--text-primary);
+}
+
+.sso-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }

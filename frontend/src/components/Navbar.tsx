@@ -1,26 +1,16 @@
 import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { Building2, LogIn, LogOut, ShieldAlert, UserCheck, Wallet } from 'lucide-react';
+import { Building2, FileText, History, LogIn, LogOut, Settings, ShieldAlert, SlidersHorizontal, User, Wallet } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import './Navbar.css';
 
 export const Navbar: React.FC = () => {
-  const { user, demoUsers, switchDemoUser, logout } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
 
-  const handlePersonaChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const selectedUsername = e.target.value;
-    if (!selectedUsername) return;
-    await switchDemoUser(selectedUsername);
-
-    const picked = demoUsers.find((u) => u.username === selectedUsername);
-    if (picked?.role === 'ROLE_BUSINESS') {
-      navigate('/business');
-    } else if (picked?.role === 'ROLE_SEC_ADMIN') {
-      navigate('/admin/security');
-    } else if (picked?.role === 'ROLE_USER') {
-      navigate('/wallet');
-    }
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
   };
 
   const roleBadgeClass =
@@ -30,11 +20,20 @@ export const Navbar: React.FC = () => {
       ? 'badge-red'
       : 'badge-sky';
 
+  const homePath =
+    user?.role === 'ROLE_BUSINESS'
+      ? '/business'
+      : user?.role === 'ROLE_SEC_ADMIN'
+      ? '/admin/security'
+      : user
+      ? '/wallet'
+      : '/login';
+
   return (
     <header className="navbar">
       <div className="navbar-inner">
         <div className="navbar-left">
-          <NavLink to="/wallet" className="brand-link">
+          <NavLink to={homePath} className="brand-link">
             <span className="brand-logo">
               <Wallet size={19} />
             </span>
@@ -44,67 +43,98 @@ export const Navbar: React.FC = () => {
             </span>
           </NavLink>
 
-          <nav className="nav-links" aria-label="Main navigation">
-            <NavLink
-              to="/wallet"
-              className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-            >
-              <Wallet size={16} />
-              <span>Consumer Wallet</span>
-            </NavLink>
+          {user && (
+            <nav className="nav-links" aria-label="Main navigation">
+              {(user.role === 'ROLE_USER' || user.role === 'ROLE_BUSINESS') && (
+                <>
+                  <NavLink
+                    to="/wallet"
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <Wallet size={16} />
+                    <span>Consumer Wallet</span>
+                  </NavLink>
+                  <NavLink
+                    to="/transactions"
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <History size={16} />
+                    <span>Transactions</span>
+                  </NavLink>
+                </>
+              )}
 
-            <NavLink
-              to="/business"
-              className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-            >
-              <Building2 size={16} />
-              <span>Platform Owner</span>
-            </NavLink>
+              {user.role === 'ROLE_BUSINESS' && (
+                <NavLink
+                  to="/business"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <Building2 size={16} />
+                  <span>Platform Owner</span>
+                </NavLink>
+              )}
 
-            <NavLink
-              to="/admin/security"
-              className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-            >
-              <ShieldAlert size={16} />
-              <span>Security Admin</span>
-            </NavLink>
-          </nav>
+              {user.role === 'ROLE_SEC_ADMIN' && (
+                <>
+                  <NavLink
+                    to="/admin/security"
+                    end
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <ShieldAlert size={16} />
+                    <span>Security Admin</span>
+                  </NavLink>
+                  <NavLink
+                    to="/admin/security/logs"
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <FileText size={16} />
+                    <span>System Logs</span>
+                  </NavLink>
+                  <NavLink
+                    to="/admin/security/settings"
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <SlidersHorizontal size={16} />
+                    <span>Security Settings</span>
+                  </NavLink>
+                </>
+              )}
+
+              <NavLink
+                to="/account"
+                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+              >
+                <Settings size={16} />
+                <span>Account</span>
+              </NavLink>
+            </nav>
+          )}
         </div>
 
         <div className="navbar-right">
-          <div className="persona-switcher" title="Dev Persona Switcher (unsecured pre-auth mode)">
-            <UserCheck size={15} className="persona-icon" />
-            <span className="persona-label">Persona:</span>
-            <select
-              className="persona-select"
-              aria-label="Dev Persona Switcher"
-              value={user?.username ?? ''}
-              onChange={handlePersonaChange}
-            >
-              <option value="" disabled>
-                Select demo persona...
-              </option>
-              {demoUsers.map((demo) => (
-                <option key={demo.id} value={demo.username}>
-                  {demo.username} ({demo.role.replace('ROLE_', '')})
-                </option>
-              ))}
-            </select>
-          </div>
-
           {user ? (
             <div className="user-pill">
+              <User size={14} style={{ color: 'var(--text-secondary)' }} />
+              <span className="mono" style={{ fontSize: '0.84rem' }}>
+                @{user.username}
+              </span>
               <span className={`badge ${roleBadgeClass}`}>{user.role.replace('ROLE_', '')}</span>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={logout}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={handleLogout}>
                 <LogOut size={14} />
                 <span>Sign out</span>
               </button>
             </div>
           ) : (
-            <NavLink to="/login" className="btn btn-primary btn-sm">
-              <LogIn size={14} />
-              <span>Sign in</span>
-            </NavLink>
+            <div className="user-pill">
+              <NavLink to="/register" className="btn btn-ghost btn-sm">
+                <span>Sign up</span>
+              </NavLink>
+              <NavLink to="/login" className="btn btn-primary btn-sm">
+                <LogIn size={14} />
+                <span>Sign in</span>
+              </NavLink>
+            </div>
           )}
         </div>
       </div>

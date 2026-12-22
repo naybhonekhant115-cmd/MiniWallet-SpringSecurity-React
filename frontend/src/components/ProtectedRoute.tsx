@@ -1,12 +1,26 @@
 import React from 'react';
-import { Outlet } from 'react-router-dom';
+import { Navigate, Outlet } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import type { Role } from '../types/models';
 
 interface ProtectedRouteProps {
   allowedRoles: Role[];
 }
 
-export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles: _allowedRoles }) => {
-  // TODO: SECURITY - Enforce authentication and role-based route interception (redirect to /login or /unauthorized if !user or !allowedRoles.includes(user.role))
+function defaultRouteForRole(role: Role): string {
+  if (role === 'ROLE_BUSINESS') return '/business';
+  if (role === 'ROLE_SEC_ADMIN') return '/admin/security';
+  return '/wallet';
+}
+
+export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles }) => {
+  const { user } = useAuth();
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  if (!allowedRoles.includes(user.role)) {
+    return <Navigate to={defaultRouteForRole(user.role)} replace />;
+  }
   return <Outlet />;
 };

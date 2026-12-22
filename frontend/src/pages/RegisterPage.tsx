@@ -19,7 +19,7 @@ export const RegisterPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { setSessionUser, refreshDemoUsers } = useAuth();
+  const { setSessionUser } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -44,10 +44,12 @@ export const RegisterPage: React.FC = () => {
     setError(null);
     setSubmitting(true);
     try {
-      const created = await walletApi.register({ username, email, fullName, password, otpCode });
-      setSessionUser(created);
-      await refreshDemoUsers();
-      showToast(`Account & MMK wallet (${created.walletNumber}) created!`, 'success');
+      const auth = await walletApi.register({ username, email, fullName, password, otpCode });
+      if (!auth.user || !auth.token) {
+        throw new Error('Registration did not return a valid session');
+      }
+      setSessionUser(auth.user, auth.token);
+      showToast(`Account & MMK wallet (${auth.user.walletNumber}) created!`, 'success');
       navigate('/wallet');
     } catch (err) {
       setError(extractApiError(err, 'OTP verification or registration failed'));
@@ -163,7 +165,7 @@ export const RegisterPage: React.FC = () => {
           </form>
         ) : (
           <form className="form-stack" onSubmit={handleVerifyAndRegister}>
-            {devOtpPreview && (
+            {devOtpPreview ? (
               <div className="otp-preview-box">
                 <div>
                   <div className="otp-preview-label">Simulated Email Inbox ({email})</div>
@@ -172,6 +174,14 @@ export const RegisterPage: React.FC = () => {
                   </div>
                 </div>
                 <div className="otp-preview-code">{devOtpPreview}</div>
+              </div>
+            ) : (
+              <div className="alert-banner alert-info">
+                <Mail size={16} />
+                <span>
+                  We sent a 6-digit verification code to <strong>{email}</strong>. Please check your
+                  inbox (and spam folder).
+                </span>
               </div>
             )}
 

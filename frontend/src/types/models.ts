@@ -7,19 +7,35 @@ export type TransactionStatus = 'PENDING' | 'COMPLETED' | 'FLAGGED' | 'FAILED' |
 export type Severity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
 export interface UserProfile {
-  id: number;
+  id: string;
   username: string;
   email: string;
   fullName: string;
   role: Role;
   authProvider: AuthProvider;
   accountStatus: AccountStatus;
-  walletId: number | null;
+  hasTransactionPin: boolean;
+  totpEnabled: boolean;
+  walletId: string | null;
   walletNumber: string | null;
   currency: string;
   walletStatus: WalletStatus | null;
   balance: number;
   createdAt: string;
+}
+
+export interface AuthResponse {
+  token: string | null;
+  tokenType: string;
+  user: UserProfile | null;
+  totpRequired?: boolean;
+}
+
+export interface TotpSetupResponse {
+  secret: string;
+  otpauthUri: string;
+  issuer: string;
+  accountName: string;
 }
 
 export interface OtpDispatchResponse {
@@ -31,8 +47,8 @@ export interface OtpDispatchResponse {
 }
 
 export interface WalletInfo {
-  id: number;
-  userId: number;
+  id: string;
+  userId: string;
   username: string;
   fullName: string;
   walletNumber: string;
@@ -43,8 +59,16 @@ export interface WalletInfo {
   updatedAt: string;
 }
 
+export interface RecipientLookup {
+  walletNumber: string;
+  username: string;
+  fullName: string;
+  status: WalletStatus;
+  isPlatformWallet: boolean;
+}
+
 export interface TransactionRecord {
-  id: number;
+  id: string;
   referenceCode: string;
   type: TransactionType;
   status: TransactionStatus;
@@ -53,13 +77,13 @@ export interface TransactionRecord {
   netAmount: number;
   currency: string;
   description: string | null;
-  senderWalletId: number | null;
+  senderWalletId: string | null;
   senderWalletNumber: string | null;
   senderUsername: string | null;
-  receiverWalletId: number;
+  receiverWalletId: string;
   receiverWalletNumber: string;
   receiverUsername: string;
-  attributedUserId: number;
+  attributedUserId: string;
   attributedUsername: string;
   attributedFullName: string;
   paymentMethod: string | null;
@@ -88,7 +112,7 @@ export interface BusinessOverview {
 }
 
 export interface UserProfitSummary {
-  userId: number;
+  userId: string;
   username: string;
   fullName: string;
   walletNumber: string;
@@ -110,7 +134,7 @@ export interface SecurityOverview {
 }
 
 export interface SecurityEvent {
-  id: number;
+  id: string;
   eventType: string;
   severity: Severity;
   username: string;
@@ -121,7 +145,7 @@ export interface SecurityEvent {
 }
 
 export interface AdminUserWallet {
-  userId: number;
+  userId: string;
   username: string;
   email: string;
   fullName: string;
@@ -129,7 +153,7 @@ export interface AdminUserWallet {
   authProvider: AuthProvider;
   accountStatus: AccountStatus;
   failedLoginAttempts: number;
-  walletId: number | null;
+  walletId: string | null;
   walletNumber: string | null;
   walletStatus: WalletStatus | null;
   balance: number | null;
@@ -142,4 +166,46 @@ export interface ReportNotImplementedResponse {
   reportType: string;
   format: string;
   recordCount: number;
+}
+
+export interface PasskeySummary {
+  id: string;
+  label: string;
+  algorithm: string;
+  signCount: number;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface SecurityPolicy {
+  maxFailedLoginAttempts: number;
+  accountLockMinutes: number;
+  minTransactionAmount: number;
+  maxTransactionAmount: number;
+  cryptoAlertEnabled: boolean;
+  cryptoRoundIncrement: number;
+  autoFreezeOnFlagLimit: boolean;
+  maxFlaggedBeforeFreeze: number;
+  jwtExpirationSeconds: number;
+  otpTtlSeconds: number;
+  otpMaxAttempts: number;
+  supportEmail: string;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface SystemLogEntry {
+  timestamp: string;
+  level: 'TRACE' | 'DEBUG' | 'INFO' | 'WARN' | 'ERROR' | string;
+  category: 'APP' | 'SQL' | 'BIND' | 'HIBERNATE' | 'SPRING' | 'OTHER' | string;
+  logger: string;
+  thread: string;
+  message: string;
+}
+
+export interface SystemLogsResponse {
+  logFilePath: string;
+  fileExists: boolean;
+  totalEntriesInView: number;
+  entries: SystemLogEntry[];
 }

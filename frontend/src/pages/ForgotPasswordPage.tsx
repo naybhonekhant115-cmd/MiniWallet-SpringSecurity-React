@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { AlertCircle, KeyRound, Mail, ShieldCheck } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { AlertCircle, CheckCircle2, KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import { walletApi } from '../api/walletApi';
 import { useToast } from '../context/ToastContext';
 import { extractApiError } from '../utils/formatters';
 import './AuthPages.css';
 
 export const ForgotPasswordPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
   const [step, setStep] = useState<'EMAIL' | 'OTP' | 'RESET'>('EMAIL');
-  const [email, setEmail] = useState('alice@miniwallet.mm');
+  const [email, setEmail] = useState(() => searchParams.get('email') ?? '');
   const [otpCode, setOtpCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -45,6 +46,20 @@ export const ForgotPasswordPage: React.FC = () => {
       showToast('OTP verified. Choose your new password.', 'success');
     } catch (err) {
       setError(extractApiError(err, 'Invalid OTP code'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    setError(null);
+    setSubmitting(true);
+    try {
+      const res = await walletApi.sendForgotPasswordOtp(email);
+      setDevOtpPreview(res.devOtpPreview ?? null);
+      showToast('A fresh 6-digit reset OTP has been sent', 'info');
+    } catch (err) {
+      setError(extractApiError(err, 'Failed to resend reset OTP'));
     } finally {
       setSubmitting(false);
     }
@@ -112,7 +127,7 @@ export const ForgotPasswordPage: React.FC = () => {
                 className="form-input"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="alice@miniwallet.mm"
+                placeholder="you@example.com"
                 required
               />
             </div>
@@ -126,15 +141,23 @@ export const ForgotPasswordPage: React.FC = () => {
 
         {step === 'OTP' && (
           <form className="form-stack" onSubmit={handleVerifyOtp}>
-            {devOtpPreview && (
+            {devOtpPreview ? (
               <div className="otp-preview-box">
                 <div>
                   <div className="otp-preview-label">Simulated Email Inbox ({email})</div>
                   <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                    Dev preview (SMTP wired later)
+                    Dev fallback preview (email delivery unavailable)
                   </div>
                 </div>
                 <div className="otp-preview-code">{devOtpPreview}</div>
+              </div>
+            ) : (
+              <div className="alert-banner alert-info">
+                <Mail size={16} />
+                <span>
+                  We sent a 6-digit password reset code to <strong>{email}</strong>. Please check
+                  your inbox (and spam folder).
+                </span>
               </div>
             )}
 
@@ -161,6 +184,28 @@ export const ForgotPasswordPage: React.FC = () => {
               <ShieldCheck size={16} />
               <span>{submitting ? 'Verifying...' : 'Verify OTP'}</span>
             </button>
+
+            <div className="auth-links">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setStep('EMAIL');
+                  setOtpCode('');
+                }}
+              >
+                Change email
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={submitting}
+                onClick={handleResendOtp}
+              >
+                <CheckCircle2 size={14} />
+                <span>Resend OTP</span>
+              </button>
+            </div>
           </form>
         )}
 

@@ -1,22 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDownLeft,
   ArrowUpRight,
   Check,
   Copy,
-  Eye,
+  History,
+  KeyRound,
   RefreshCw,
   Send,
   UploadCloud,
+  UserCheck,
   Wallet as WalletIcon,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { walletApi } from '../api/walletApi';
-import { ReceiptModal } from '../components/ReceiptModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import type { TransactionRecord, WalletInfo } from '../types/models';
+import type { RecipientLookup, WalletInfo } from '../types/models';
 import {
   calculateTransferFee,
   extractApiError,
@@ -28,14 +29,12 @@ import './WalletPage.css';
 const LOCAL_PAYMENT_METHODS = ['KBZPay', 'WavePay', 'CB Pay', 'AYA Pay', 'UAB Pay'];
 
 export const WalletPage: React.FC = () => {
-  const { user, demoUsers, switchDemoUser } = useAuth();
+  const { user, refreshProfile } = useAuth();
   const { showToast } = useToast();
 
   const [wallet, setWallet] = useState<WalletInfo | null>(null);
-  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [selectedReceiptTx, setSelectedReceiptTx] = useState<TransactionRecord | null>(null);
 
   // Local Deposit Form State
   const [paymentMethod, setPaymentMethod] = useState('KBZPay');
@@ -49,30 +48,33 @@ export const WalletPage: React.FC = () => {
 
   // Send Money Form State
   const [recipientWalletNumber, setRecipientWalletNumber] = useState('');
+  const [recipientLookup, setRecipientLookup] = useState<RecipientLookup | null>(null);
+  const [lookupStatus, setLookupStatus] = useState<'idle' | 'loading' | 'found' | 'not_found'>('idle');
+  const lookupSeqRef = useRef(0);
   const [transferAmount, setTransferAmount] = useState('25000');
   const [transferNote, setTransferNote] = useState('');
+  const [transactionPin, setTransactionPin] = useState('');
   const [transferSubmitting, setTransferSubmitting] = useState(false);
   const [transferError, setTransferError] = useState<string | null>(null);
 
   const loadWalletData = useCallback(async () => {
-    if (!user) return;
-    if (!user.walletId) {
+    if (!user || !user.walletId) {
       setWallet(null);
-      setTransactions([]);
       return;
     }
     setLoading(true);
     try {
-      const w = await walletApi.getWalletByUserId(user.id);
+      const [w] = await Promise.all([
+        walletApi.getWalletByUserId(user.id),
+        refreshProfile(),
+      ]);
       setWallet(w);
-      const txs = await walletApi.getWalletTransactions(w.id);
-      setTransactions(txs);
     } catch (err) {
       showToast(extractApiError(err, 'Failed to load wallet'), 'error');
     } finally {
       setLoading(false);
     }
-  }, [user, showToast]);
+  }, [user?.id, user?.walletId, refreshProfile, showToast]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     void loadWalletData();
@@ -86,6 +88,35 @@ export const WalletPage: React.FC = () => {
     };
   }, [receiptPreviewUrl]);
 
+  // Debounced recipient lookup by wallet number or username
+  useEffect(() => {
+    const trimmed = recipientWalletNumber.trim();
+    const cleanLen = trimmed.startsWith('@') ? trimmed.length - 1 : trimmed.length;
+    const seq = ++lookupSeqRef.current;
+
+    if (cleanLen < 3) {
+      setRecipientLookup(null);
+      setLookupStatus('idle');
+      return;
+    }
+
+    setLookupStatus('loading');
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await walletApi.lookupRecipient(trimmed);
+        if (seq !== lookupSeqRef.current) return;
+        setRecipientLookup(res);
+        setLookupStatus('found');
+      } catch {
+        if (seq !== lookupSeqRef.current) return;
+        setRecipientLookup(null);
+        setLookupStatus('not_found');
+      }
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [recipientWalletNumber]);
+
   const parsedDepositAmount = useMemo(() => {
     const num = Number(depositAmount);
     return Number.isFinite(num) && num > 0 ? num : 0;
@@ -97,22 +128,11 @@ export const WalletPage: React.FC = () => {
   }, [transferAmount]);
 
   const transferFeePreview = useMemo(
-    () => calculateTransferFee(parsedTransferAmount),
-    [parsedTransferAmount]
+    () => (wallet?.isPlatformWallet ? 0 : calculateTransferFee(parsedTransferAmount)),
+    [parsedTransferAmount, wallet?.isPlatformWallet]
   );
 
   const transferTotalDebit = parsedTransferAmount + transferFeePreview;
-
-  const quickRecipients = useMemo(
-    () =>
-      demoUsers.filter(
-        (d) =>
-          d.role === 'ROLE_USER' &&
-          d.walletNumber &&
-          d.walletNumber !== wallet?.walletNumber
-      ),
-    [demoUsers, wallet?.walletNumber]
-  );
 
   const handleCopyWalletNumber = async () => {
     if (!wallet?.walletNumber) return;
@@ -149,6 +169,10 @@ export const WalletPage: React.FC = () => {
       return;
     }
 
+    if (parsedDepositAmount > 100_000_000) {
+      setDepositError('Maximum deposit limit is 100,000,000.00 MMK.');
+      return;
+    }
     setDepositSubmitting(true);
     try {
       await walletApi.submitLocalDeposit({
@@ -184,7 +208,21 @@ export const WalletPage: React.FC = () => {
     setTransferError(null);
 
     if (wallet.status === 'FROZEN') {
-      setTransferError('Your wallet is FROZEN. Transfers are blocked until unfrozen by Security Admin.');
+      setTransferError(
+        'Your wallet is FROZEN. Transfers are blocked until unfrozen. Contact admin support: levilyonin@gmail.com'
+      );
+      return;
+    }
+    if (parsedTransferAmount > 100_000_000) {
+      setTransferError('Maximum transaction limit is 100,000,000.00 MMK.');
+      return;
+    }
+    if (!user?.hasTransactionPin) {
+      setTransferError('Set a 6-digit Transaction PIN in Account Management before transferring money.');
+      return;
+    }
+    if (!/^\d{6}$/.test(transactionPin.trim())) {
+      setTransferError('Please enter your exact 6-digit Transaction PIN.');
       return;
     }
 
@@ -195,12 +233,14 @@ export const WalletPage: React.FC = () => {
         recipientWalletNumber: recipientWalletNumber.trim(),
         amount: parsedTransferAmount,
         description: transferNote.trim() || undefined,
+        transactionPin: transactionPin.trim(),
       });
       showToast(
         `Sent ${formatMmk(parsedTransferAmount)} (+ ${formatMmk(transferFeePreview)} platform fee)`,
         'success'
       );
       setTransferNote('');
+      setTransactionPin('');
       await loadWalletData();
     } catch (err) {
       setTransferError(extractApiError(err, 'Transfer failed'));
@@ -209,27 +249,12 @@ export const WalletPage: React.FC = () => {
     }
   };
 
-  const renderStatusBadge = (status: TransactionRecord['status']) => {
-    switch (status) {
-      case 'COMPLETED':
-        return <span className="badge badge-emerald">Completed</span>;
-      case 'PENDING':
-        return <span className="badge badge-amber">Pending Owner</span>;
-      case 'FLAGGED':
-        return <span className="badge badge-red">Flagged</span>;
-      case 'DECLINED':
-        return <span className="badge badge-red">Declined</span>;
-      default:
-        return <span className="badge badge-muted">{status}</span>;
-    }
-  };
-
   if (!user) {
     return (
       <div className="card" style={{ maxWidth: 520, margin: '40px auto', textAlign: 'center' }}>
         <h2>No Active Session</h2>
         <p className="card-subtitle" style={{ margin: '8px 0 18px' }}>
-          Select a persona from the top-right Dev Persona Switcher or sign in.
+          Sign in to access your MMK wallet.
         </p>
         <Link to="/login" className="btn btn-primary">
           Go to Sign In
@@ -248,25 +273,9 @@ export const WalletPage: React.FC = () => {
           </div>
           <span className="badge badge-muted">{user.role}</span>
         </div>
-        <p style={{ color: 'var(--text-secondary)', marginBottom: 16 }}>
-          Persona <strong>{user.username}</strong> does not have a consumer MMK wallet. Switch to a
-          standard user persona to test local MMK deposits and peer-to-peer transfers:
+        <p style={{ color: 'var(--text-secondary)' }}>
+          Account <strong>@{user.username}</strong> does not have a consumer MMK wallet attached.
         </p>
-        <div className="header-actions">
-          <button type="button" className="btn btn-primary" onClick={() => switchDemoUser('alice')}>
-            Switch to alice
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={() => switchDemoUser('bob')}>
-            Switch to bob
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => switchDemoUser('charlie')}
-          >
-            Switch to charlie
-          </button>
-        </div>
       </div>
     );
   }
@@ -284,6 +293,10 @@ export const WalletPage: React.FC = () => {
           </p>
         </div>
         <div className="header-actions">
+          <Link to="/transactions" className="btn btn-secondary">
+            <History size={15} />
+            <span>Transactions</span>
+          </Link>
           <button
             type="button"
             className="btn btn-secondary"
@@ -347,18 +360,30 @@ export const WalletPage: React.FC = () => {
         </section>
       )}
 
-      {wallet?.isPlatformWallet && (
-        <div className="alert-banner alert-info" style={{ marginBottom: 20 }}>
+      {wallet?.status === 'FROZEN' && (
+        <div className="alert-banner alert-error" style={{ marginBottom: 20 }}>
           <AlertCircle size={18} />
           <div>
-            You are viewing the Platform Owner revenue wallet (<strong>{wallet.walletNumber}</strong>).
-            It automatically collects 0.5% transfer fees. To verify pending user deposits or inspect
-            profit analytics, open the <Link to="/business">Platform Owner Portal</Link>.
+            Your wallet is <strong>FROZEN</strong> (for example, due to exceeding 10 flagged transactions).
+            Please contact admin support at{' '}
+            <a href="mailto:levilyonin@gmail.com"><strong>levilyonin@gmail.com</strong></a>.
           </div>
         </div>
       )}
 
-      {wallet && !wallet.isPlatformWallet && (
+      {wallet?.isPlatformWallet && (
+        <div className="alert-banner alert-info" style={{ marginBottom: 20 }}>
+          <AlertCircle size={18} />
+          <div>
+            This is the Platform Owner revenue wallet (<strong>{wallet.walletNumber}</strong>).
+            It collects 0.5% fees from user transfers and can also deposit or send MMK directly (0% fee on owner sends).
+            To verify user deposits or view analytics, open the{' '}
+            <Link to="/business">Platform Owner Portal</Link>.
+          </div>
+        </div>
+      )}
+
+      {wallet && (
         <div className="wallet-forms-grid">
           {/* Local Payment Deposit Form */}
           <section className="card">
@@ -410,6 +435,7 @@ export const WalletPage: React.FC = () => {
                     id="dep-amount"
                     type="number"
                     min="100"
+                    max="100000000"
                     step="0.01"
                     className="form-input mono"
                     value={depositAmount}
@@ -516,11 +542,26 @@ export const WalletPage: React.FC = () => {
                   <span>Send Money (MMK Transfer)</span>
                 </h2>
                 <p className="card-subtitle">
-                  Instant P2P transfer with automatic 0.5% platform fee to owner
+                  {wallet.isPlatformWallet
+                    ? 'Instant P2P transfer from Platform Owner wallet (0% fee)'
+                    : 'Instant P2P transfer with automatic 0.5% platform fee & PIN verification'}
                 </p>
               </div>
-              <span className="badge badge-sky">0.5% Fee</span>
+              <span className={`badge ${wallet.isPlatformWallet ? 'badge-emerald' : 'badge-sky'}`}>
+                {wallet.isPlatformWallet ? '0% Owner Fee' : '0.5% Fee'}
+              </span>
             </div>
+
+            {!user.hasTransactionPin && (
+              <div className="alert-banner alert-info" style={{ marginBottom: 14 }}>
+                <KeyRound size={16} />
+                <span>
+                  You have not set a Transaction PIN yet.{' '}
+                  <Link to="/account">Set your 6-digit PIN in Account Management</Link> before
+                  sending money.
+                </span>
+              </div>
+            )}
 
             {transferError && (
               <div className="alert-banner alert-error" style={{ marginBottom: 14 }}>
@@ -532,30 +573,51 @@ export const WalletPage: React.FC = () => {
             <form className="form-stack" onSubmit={handleTransferSubmit}>
               <div className="form-group">
                 <label className="form-label" htmlFor="trf-recipient">
-                  Recipient Wallet Number
+                  Recipient Wallet Number or Username
                 </label>
                 <input
                   id="trf-recipient"
                   className="form-input mono"
                   value={recipientWalletNumber}
                   onChange={(e) => setRecipientWalletNumber(e.target.value)}
-                  placeholder="MW-100002"
+                  placeholder="e.g. MW-7K4M-9P2X-Q8R3 or @alice"
+                  autoComplete="off"
                   required
                 />
-                {quickRecipients.length > 0 && (
-                  <div className="quick-recipients">
-                    <span className="form-hint">Quick fill:</span>
-                    {quickRecipients.map((r) => (
-                      <button
-                        key={r.id}
-                        type="button"
-                        className="quick-chip"
-                        onClick={() => setRecipientWalletNumber(r.walletNumber ?? '')}
-                      >
-                        {r.walletNumber} ({r.username})
-                      </button>
-                    ))}
-                  </div>
+                {lookupStatus === 'loading' && (
+                  <span className="form-hint">Checking recipient...</span>
+                )}
+                {lookupStatus === 'not_found' && (
+                  <span className="form-hint" style={{ color: '#fca5a5' }}>
+                    No wallet found for that wallet number or username.
+                  </span>
+                )}
+                {lookupStatus === 'found' && recipientLookup && (
+                  <span
+                    className="form-hint"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      color:
+                        recipientLookup.walletNumber === wallet.walletNumber ||
+                        recipientLookup.status !== 'ACTIVE'
+                          ? 'var(--accent-amber)'
+                          : 'var(--accent-emerald)',
+                    }}
+                  >
+                    <UserCheck size={14} />
+                    <span>
+                      @{recipientLookup.username} — {recipientLookup.fullName} ({recipientLookup.walletNumber})
+                      {recipientLookup.walletNumber === wallet.walletNumber
+                        ? ' • your own wallet'
+                        : recipientLookup.status !== 'ACTIVE'
+                        ? ` • ${recipientLookup.status}`
+                        : recipientLookup.isPlatformWallet
+                        ? ' • Platform Owner'
+                        : ''}
+                    </span>
+                  </span>
                 )}
               </div>
 
@@ -568,6 +630,7 @@ export const WalletPage: React.FC = () => {
                     id="trf-amount"
                     type="number"
                     min="100"
+                    max="100000000"
                     step="0.01"
                     className="form-input mono"
                     value={transferAmount}
@@ -590,14 +653,33 @@ export const WalletPage: React.FC = () => {
                 </div>
               </div>
 
+              <div className="form-group">
+                <label className="form-label" htmlFor="trf-pin">
+                  6-Digit Transaction PIN
+                </label>
+                <input
+                  id="trf-pin"
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={6}
+                  className="form-input mono"
+                  value={transactionPin}
+                  onChange={(e) => setTransactionPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Enter 6-digit PIN"
+                  disabled={!user.hasTransactionPin}
+                  required
+                />
+              </div>
+
               <div className="preview-box">
                 <div className="preview-row">
                   <span>Recipient Receives</span>
                   <span className="mono">{formatMmk(parsedTransferAmount)}</span>
                 </div>
                 <div className="preview-row">
-                  <span>0.5% Platform Fee (to Owner)</span>
-                  <span className="mono" style={{ color: 'var(--accent-amber)' }}>
+                  <span>{wallet.isPlatformWallet ? 'Platform Fee' : '0.5% Platform Fee (to Owner)'}</span>
+                  <span className="mono" style={{ color: wallet.isPlatformWallet ? 'var(--accent-emerald)' : 'var(--accent-amber)' }}>
                     {formatMmk(transferFeePreview)}
                   </span>
                 </div>
@@ -610,131 +692,15 @@ export const WalletPage: React.FC = () => {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={transferSubmitting || wallet.status === 'FROZEN'}
+                disabled={transferSubmitting || wallet.status === 'FROZEN' || !user.hasTransactionPin}
               >
                 <ArrowUpRight size={16} />
-                <span>{transferSubmitting ? 'Sending MMK...' : 'Send Money Now'}</span>
+                <span>{transferSubmitting ? 'Verifying PIN & Sending...' : 'Send Money Now'}</span>
               </button>
             </form>
           </section>
         </div>
       )}
-
-      {/* Recent Transactions Table */}
-      <section className="card">
-        <div className="card-header">
-          <div>
-            <h2 className="card-title">Recent Transactions</h2>
-            <p className="card-subtitle">
-              Shows principal MMK amounts, 0.5% transfer fees, deposit verification status, and receipts
-            </p>
-          </div>
-          <span className="badge badge-muted">{transactions.length} records</span>
-        </div>
-
-        <div className="table-wrapper">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Reference</th>
-                <th>Type</th>
-                <th>Counterparty / Payment</th>
-                <th className="text-right">Principal (MMK)</th>
-                <th className="text-right">0.5% Fee</th>
-                <th>Status</th>
-                <th>Date</th>
-                <th>Proof</th>
-              </tr>
-            </thead>
-            <tbody>
-              {transactions.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="empty-state">
-                    No transactions recorded for this wallet yet.
-                  </td>
-                </tr>
-              ) : (
-                transactions.map((tx) => {
-                  const isIncoming =
-                    tx.type === 'DEPOSIT' || tx.receiverWalletId === wallet?.id;
-                  const counterparty =
-                    tx.type === 'DEPOSIT'
-                      ? `${tx.paymentMethod ?? 'Local'} ••••${tx.externalTxLast6 ?? '------'}`
-                      : isIncoming
-                      ? `From ${tx.senderUsername ?? tx.senderWalletNumber}`
-                      : `To ${tx.receiverUsername} (${tx.receiverWalletNumber})`;
-
-                  return (
-                    <tr key={tx.id}>
-                      <td className="mono" style={{ fontSize: '0.8rem' }}>
-                        {tx.referenceCode}
-                      </td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            tx.type === 'DEPOSIT' ? 'badge-emerald' : 'badge-sky'
-                          }`}
-                        >
-                          {tx.type}
-                        </span>
-                      </td>
-                      <td>
-                        <div>{counterparty}</div>
-                        {tx.description && (
-                          <div className="form-hint">{tx.description}</div>
-                        )}
-                        {tx.status === 'DECLINED' && tx.declineReason && (
-                          <div className="decline-note">
-                            Declined: {tx.declineReason}
-                          </div>
-                        )}
-                      </td>
-                      <td
-                        className="text-right mono"
-                        style={{
-                          color: isIncoming
-                            ? 'var(--accent-emerald)'
-                            : 'var(--text-primary)',
-                          fontWeight: 600,
-                        }}
-                      >
-                        {isIncoming ? '+' : '-'}
-                        {formatMmk(tx.amount)}
-                      </td>
-                      <td className="text-right mono" style={{ color: 'var(--text-secondary)' }}>
-                        {formatMmk(tx.platformFee)}
-                      </td>
-                      <td>{renderStatusBadge(tx.status)}</td>
-                      <td style={{ whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>
-                        {formatDateTime(tx.createdAt)}
-                      </td>
-                      <td>
-                        {tx.hasReceipt ? (
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => setSelectedReceiptTx(tx)}
-                          >
-                            <Eye size={14} />
-                            <span>Receipt</span>
-                          </button>
-                        ) : (
-                          <span className="form-hint">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <ReceiptModal
-        transaction={selectedReceiptTx}
-        onClose={() => setSelectedReceiptTx(null)}
-      />
     </div>
   );
 };

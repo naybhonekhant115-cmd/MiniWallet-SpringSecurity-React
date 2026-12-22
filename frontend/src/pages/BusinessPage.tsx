@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -7,13 +7,16 @@ import {
   Download,
   Eye,
   Flag,
+  ListOrdered,
   RefreshCw,
   Search,
+  TrendingUp,
   X,
   XCircle,
 } from 'lucide-react';
 import { walletApi } from '../api/walletApi';
 import { ReceiptModal } from '../components/ReceiptModal';
+import { PaginationBar, TimePeriodFilter } from '../components/TableControls';
 import { useToast } from '../context/ToastContext';
 import type {
   BusinessOverview,
@@ -21,7 +24,16 @@ import type {
   UserProfitSummary,
 } from '../types/models';
 import { extractApiError, formatDateTime, formatMmk } from '../utils/formatters';
+import {
+  DEFAULT_TIME_PERIOD,
+  matchesTimePeriod,
+  paginateSlice,
+  resolveDateBounds,
+  type TimePeriodValue,
+} from '../utils/tableFilters';
 import './BusinessPage.css';
+
+type BusinessSectionTab = 'deposits' | 'profit' | 'transactions';
 
 const PROFIT_SORT_OPTIONS = [
   { label: 'Highest Profit', sortBy: 'profit', sortDir: 'desc' as const },
@@ -38,23 +50,32 @@ const PROFIT_SORT_OPTIONS = [
 export const BusinessPage: React.FC = () => {
   const { showToast } = useToast();
 
+  const [activeTab, setActiveTab] = useState<BusinessSectionTab>('deposits');
+
   const [overview, setOverview] = useState<BusinessOverview | null>(null);
   const [deposits, setDeposits] = useState<TransactionRecord[]>([]);
   const [depositStatusTab, setDepositStatusTab] = useState<string>('PENDING');
   const [depositSearch, setDepositSearch] = useState('');
+  const [depositPeriod, setDepositPeriod] = useState<TimePeriodValue>(DEFAULT_TIME_PERIOD);
+  const [depositPage, setDepositPage] = useState(1);
+  const [depositPageSize, setDepositPageSize] = useState(10);
 
   const [profitRows, setProfitRows] = useState<UserProfitSummary[]>([]);
   const [profitSortBy, setProfitSortBy] = useState('profit');
   const [profitSortDir, setProfitSortDir] = useState<'asc' | 'desc'>('desc');
   const [profitSearch, setProfitSearch] = useState('');
+  const [profitPeriod, setProfitPeriod] = useState<TimePeriodValue>(DEFAULT_TIME_PERIOD);
+  const [profitPage, setProfitPage] = useState(1);
+  const [profitPageSize, setProfitPageSize] = useState(10);
 
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [selectedUserFilter, setSelectedUserFilter] = useState<UserProfitSummary | null>(null);
   const [txStatusFilter, setTxStatusFilter] = useState('ALL');
   const [txTypeFilter, setTxTypeFilter] = useState('ALL');
   const [txSearch, setTxSearch] = useState('');
-  const [txStartDate, setTxStartDate] = useState('');
-  const [txEndDate, setTxEndDate] = useState('');
+  const [txPeriod, setTxPeriod] = useState<TimePeriodValue>(DEFAULT_TIME_PERIOD);
+  const [txPage, setTxPage] = useState(1);
+  const [txPageSize, setTxPageSize] = useState(10);
   const [txSortBy, setTxSortBy] = useState('createdAt');
   const [txSortDir, setTxSortDir] = useState<'asc' | 'desc'>('desc');
 
@@ -62,7 +83,7 @@ export const BusinessPage: React.FC = () => {
   const [selectedReceiptTx, setSelectedReceiptTx] = useState<TransactionRecord | null>(null);
   const [decliningTx, setDecliningTx] = useState<TransactionRecord | null>(null);
   const [declineReason, setDeclineReason] = useState('');
-  const [actionBusyId, setActionBusyId] = useState<number | null>(null);
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
   const loadOverview = useCallback(async () => {
     const data = await walletApi.getBusinessOverview();
@@ -83,14 +104,16 @@ export const BusinessPage: React.FC = () => {
     setProfitRows(data);
   }, [profitSortBy, profitSortDir, profitSearch]);
 
+  const txDateBounds = useMemo(() => resolveDateBounds(txPeriod), [txPeriod]);
+
   const loadTransactions = useCallback(async () => {
     const data = await walletApi.getBusinessTransactions({
       status: txStatusFilter,
       type: txTypeFilter,
       userId: selectedUserFilter?.userId ?? null,
       search: txSearch || undefined,
-      startDate: txStartDate || undefined,
-      endDate: txEndDate || undefined,
+      startDate: txDateBounds.startDate,
+      endDate: txDateBounds.endDate,
       sortBy: txSortBy,
       sortDir: txSortDir,
     });
@@ -100,11 +123,46 @@ export const BusinessPage: React.FC = () => {
     txTypeFilter,
     selectedUserFilter,
     txSearch,
-    txStartDate,
-    txEndDate,
+    txDateBounds.startDate,
+    txDateBounds.endDate,
     txSortBy,
     txSortDir,
   ]);
+
+  const filteredDeposits = useMemo(
+    () => deposits.filter((dep) => matchesTimePeriod(dep.createdAt, depositPeriod)),
+    [deposits, depositPeriod]
+  );
+  const depositPagination = useMemo(
+    () => paginateSlice(filteredDeposits, depositPage, depositPageSize),
+    [filteredDeposits, depositPage, depositPageSize]
+  );
+
+  const filteredProfitRows = useMemo(
+    () => profitRows.filter((row) => matchesTimePeriod(row.lastTransactionAt, profitPeriod)),
+    [profitRows, profitPeriod]
+  );
+  const profitPagination = useMemo(
+    () => paginateSlice(filteredProfitRows, profitPage, profitPageSize),
+    [filteredProfitRows, profitPage, profitPageSize]
+  );
+
+  const txPagination = useMemo(
+    () => paginateSlice(transactions, txPage, txPageSize),
+    [transactions, txPage, txPageSize]
+  );
+
+  useEffect(() => {
+    setDepositPage(1);
+  }, [depositStatusTab, depositSearch, depositPeriod]);
+
+  useEffect(() => {
+    setProfitPage(1);
+  }, [profitSortBy, profitSortDir, profitSearch, profitPeriod]);
+
+  useEffect(() => {
+    setTxPage(1);
+  }, [txStatusFilter, txTypeFilter, selectedUserFilter, txSearch, txPeriod, txSortBy, txSortDir]);
 
   const refreshAll = useCallback(async () => {
     setLoading(true);
@@ -225,8 +283,8 @@ export const BusinessPage: React.FC = () => {
     try {
       const res = await walletApi.exportReportStub('transactions', {
         userId: selectedUserFilter?.userId,
-        startDate: txStartDate || undefined,
-        endDate: txEndDate || undefined,
+        startDate: txDateBounds.startDate,
+        endDate: txDateBounds.endDate,
         format,
       });
       showToast(
@@ -331,7 +389,41 @@ export const BusinessPage: React.FC = () => {
         </div>
       </section>
 
+      {/* Sub-Header Section Tabs */}
+      <nav className="business-subnav" aria-label="Platform owner sections">
+        <button
+          type="button"
+          className={`business-subnav-tab ${activeTab === 'deposits' ? 'active' : ''}`}
+          onClick={() => setActiveTab('deposits')}
+        >
+          <CheckCircle2 size={16} style={{ color: 'var(--accent-amber)' }} />
+          <span>Local Payment Deposit Verification Queue</span>
+          {(overview?.pendingDepositCount ?? 0) > 0 && (
+            <span className="badge badge-amber">({overview?.pendingDepositCount})</span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          className={`business-subnav-tab ${activeTab === 'profit' ? 'active' : ''}`}
+          onClick={() => setActiveTab('profit')}
+        >
+          <TrendingUp size={16} style={{ color: 'var(--accent-emerald)' }} />
+          <span>Profit by User Analytics</span>
+        </button>
+
+        <button
+          type="button"
+          className={`business-subnav-tab ${activeTab === 'transactions' ? 'active' : ''}`}
+          onClick={() => setActiveTab('transactions')}
+        >
+          <ListOrdered size={16} style={{ color: 'var(--accent-sky)' }} />
+          <span>Platform Transaction Tracking</span>
+        </button>
+      </nav>
+
       {/* Local Payment Deposit Verification Queue */}
+      {activeTab === 'deposits' && (
       <section className="card business-section">
         <div className="card-header">
           <div>
@@ -371,6 +463,12 @@ export const BusinessPage: React.FC = () => {
               onChange={(e) => setDepositSearch(e.target.value)}
             />
           </div>
+
+          <TimePeriodFilter
+            value={depositPeriod}
+            onChange={setDepositPeriod}
+            ariaLabel="Deposit queue time period"
+          />
         </div>
 
         <div className="table-wrapper">
@@ -389,14 +487,14 @@ export const BusinessPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {deposits.length === 0 ? (
+              {depositPagination.pageItems.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="empty-state">
                     No {depositStatusTab.toLowerCase()} local payment deposits found.
                   </td>
                 </tr>
               ) : (
-                deposits.map((dep) => (
+                depositPagination.pageItems.map((dep) => (
                   <tr key={dep.id}>
                     <td className="mono" style={{ fontSize: '0.8rem' }}>
                       {dep.referenceCode}
@@ -474,15 +572,25 @@ export const BusinessPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        <PaginationBar
+          totalItems={depositPagination.totalItems}
+          page={depositPagination.safePage}
+          pageSize={depositPageSize}
+          onPageChange={setDepositPage}
+          onPageSizeChange={setDepositPageSize}
+        />
       </section>
+      )}
 
       {/* Profit by User Analytics Section */}
+      {activeTab === 'profit' && (
       <section className="card business-section">
         <div className="card-header">
           <div>
             <h2 className="card-title">Profit by User Analytics</h2>
             <p className="card-subtitle">
-              Track 0.5% transfer fee profit per user • Click a row to filter transactions below
+              Track 0.5% transfer fee profit per user • Click a row to view that user&apos;s transactions
             </p>
           </div>
 
@@ -533,6 +641,12 @@ export const BusinessPage: React.FC = () => {
               </option>
             ))}
           </select>
+
+          <TimePeriodFilter
+            value={profitPeriod}
+            onChange={setProfitPeriod}
+            ariaLabel="Profit analytics time period"
+          />
         </div>
 
         <div className="table-wrapper">
@@ -572,24 +686,25 @@ export const BusinessPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {profitRows.length === 0 ? (
+              {profitPagination.pageItems.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="empty-state">
-                    No users match the search criteria.
+                    No users match the selected search or time period.
                   </td>
                 </tr>
               ) : (
-                profitRows.map((row) => {
+                profitPagination.pageItems.map((row) => {
                   const isSelected = selectedUserFilter?.userId === row.userId;
                   return (
                     <tr
                       key={row.userId}
                       className={`clickable-row ${isSelected ? 'selected-row' : ''}`}
-                      onClick={() =>
+                      onClick={() => {
                         setSelectedUserFilter((prev) =>
                           prev?.userId === row.userId ? null : row
-                        )
-                      }
+                        );
+                        setActiveTab('transactions');
+                      }}
                     >
                       <td>
                         <div>
@@ -619,9 +734,19 @@ export const BusinessPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        <PaginationBar
+          totalItems={profitPagination.totalItems}
+          page={profitPagination.safePage}
+          pageSize={profitPageSize}
+          onPageChange={setProfitPage}
+          onPageSizeChange={setProfitPageSize}
+        />
       </section>
+      )}
 
       {/* Platform Transaction Tracking Table */}
+      {activeTab === 'transactions' && (
       <section className="card">
         <div className="card-header">
           <div>
@@ -684,19 +809,10 @@ export const BusinessPage: React.FC = () => {
             <option value="DEPOSIT">DEPOSIT</option>
           </select>
 
-          <input
-            type="date"
-            className="form-input"
-            aria-label="Start Date"
-            value={txStartDate}
-            onChange={(e) => setTxStartDate(e.target.value)}
-          />
-          <input
-            type="date"
-            className="form-input"
-            aria-label="End Date"
-            value={txEndDate}
-            onChange={(e) => setTxEndDate(e.target.value)}
+          <TimePeriodFilter
+            value={txPeriod}
+            onChange={setTxPeriod}
+            ariaLabel="Platform transactions time period"
           />
 
           {selectedUserFilter && (
@@ -744,14 +860,14 @@ export const BusinessPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {transactions.length === 0 ? (
+              {txPagination.pageItems.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="empty-state">
                     No transactions match the selected filters.
                   </td>
                 </tr>
               ) : (
-                transactions.map((tx) => (
+                txPagination.pageItems.map((tx) => (
                   <tr key={tx.id}>
                     <td className="mono" style={{ fontSize: '0.8rem' }}>
                       {tx.referenceCode}
@@ -822,7 +938,16 @@ export const BusinessPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        <PaginationBar
+          totalItems={txPagination.totalItems}
+          page={txPagination.safePage}
+          pageSize={txPageSize}
+          onPageChange={setTxPage}
+          onPageSizeChange={setTxPageSize}
+        />
       </section>
+      )}
 
       <ReceiptModal
         transaction={selectedReceiptTx}

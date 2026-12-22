@@ -1,26 +1,33 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { DEMO_USER_STORAGE_KEY } from '../api/axiosClient';
+import { DEMO_USER_STORAGE_KEY, TOKEN_STORAGE_KEY } from '../api/axiosClient';
 import { walletApi } from '../api/walletApi';
 import type { UserProfile } from '../types/models';
 import { useToast } from './ToastContext';
 
+interface LoginOutcome {
+  user?: UserProfile;
+  totpRequired: boolean;
+}
+
 interface AuthContextValue {
   user: UserProfile | null;
-  demoUsers: UserProfile[];
-  loadingDemoUsers: boolean;
-  login: (username: string, password: string) => Promise<UserProfile>;
+  login: (username: string, password: string, totpCode?: string) => Promise<LoginOutcome>;
   logout: () => void;
-  setSessionUser: (user: UserProfile) => void;
-  switchDemoUser: (usernameOrId: string | number) => Promise<void>;
-  refreshDemoUsers: () => Promise<UserProfile[]>;
+  setSessionUser: (user: UserProfile, token?: string) => void;
+  refreshProfile: () => Promise<UserProfile | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 function readStoredUser(): UserProfile | null {
   try {
+    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
     const raw = localStorage.getItem(DEMO_USER_STORAGE_KEY);
-    if (!raw) return null;
+    if (!token || !raw) {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+      localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+      return null;
+    }
     return JSON.parse(raw) as UserProfile;
   } catch {
     return null;
@@ -29,8 +36,6 @@ function readStoredUser(): UserProfile | null {
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserProfile | null>(() => readStoredUser());
-  const [demoUsers, setDemoUsers] = useState<UserProfile[]>([]);
-  const [loadingDemoUsers, setLoadingDemoUsers] = useState(true);
   const { showToast } = useToast();
 
   const persistUser = useCallback((nextUser: UserProfile | null) => {
@@ -42,82 +47,61 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  const refreshDemoUsers = useCallback(async (): Promise<UserProfile[]> => {
+  const refreshProfile = useCallback(async (): Promise<UserProfile | null> => {
+    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (!token) return null;
     try {
-      const list = await walletApi.getDemoUsers();
-      setDemoUsers(list);
-      // Sync current stored user with latest backend profile if found
-      setUser((current) => {
-        const fallbackAlice = list.find((u) => u.username === 'alice') ?? list[0] ?? null;
-        const target = current
-          ? list.find((u) => u.id === current.id || u.username === current.username) ?? fallbackAlice
-          : fallbackAlice;
-        if (target) {
-          localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(target));
-        }
-        return target;
-      });
-      return list;
+      const profile = await walletApi.getMyProfile();
+      persistUser(profile);
+      return profile;
     } catch {
-      return [];
-    } finally {
-      setLoadingDemoUsers(false);
+      return null;
     }
-  }, []);
+  }, [persistUser]);
 
   useEffect(() => {
-    void refreshDemoUsers();
-  }, [refreshDemoUsers]);
+    if (user) {
+      void refreshProfile();
+    }
+  }, [refreshProfile]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const login = useCallback(
-    async (username: string, password: string): Promise<UserProfile> => {
-      const loggedIn = await walletApi.login(username, password);
-      persistUser(loggedIn);
-      return loggedIn;
+    async (username: string, password: string, totpCode?: string): Promise<LoginOutcome> => {
+      const auth = await walletApi.login(username, password, totpCode);
+      if (auth.totpRequired || !auth.token || !auth.user) {
+        return { totpRequired: true };
+      }
+      localStorage.setItem(TOKEN_STORAGE_KEY, auth.token);
+      persistUser(auth.user);
+      return { user: auth.user, totpRequired: false };
     },
     [persistUser]
   );
 
   const logout = useCallback(() => {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
     persistUser(null);
-    showToast('Signed out of local dev session', 'info');
+    showToast('Signed out', 'info');
   }, [persistUser, showToast]);
 
   const setSessionUser = useCallback(
-    (profile: UserProfile) => {
+    (profile: UserProfile, token?: string) => {
+      if (token) {
+        localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      }
       persistUser(profile);
     },
     [persistUser]
-  );
-
-  const switchDemoUser = useCallback(
-    async (usernameOrId: string | number) => {
-      let list = demoUsers;
-      if (list.length === 0) {
-        list = await refreshDemoUsers();
-      }
-      const match = list.find(
-        (u) => u.username === usernameOrId || String(u.id) === String(usernameOrId)
-      );
-      if (match) {
-        persistUser(match);
-        showToast(`Switched Dev Persona to ${match.username} (${match.role})`, 'info');
-      }
-    },
-    [demoUsers, persistUser, refreshDemoUsers, showToast]
   );
 
   return (
     <AuthContext.Provider
       value={{
         user,
-        demoUsers,
-        loadingDemoUsers,
         login,
         logout,
         setSessionUser,
-        switchDemoUser,
-        refreshDemoUsers,
+        refreshProfile,
       }}
     >
       {children}

@@ -11,11 +11,28 @@ interface ReceiptModalProps {
 }
 
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({ transaction, onClose }) => {
-  if (!transaction) return null;
+  const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
 
-  const imageUrl = transaction.receiptUrl
-    ? walletApi.getReceiptImageUrl(transaction.receiptUrl)
-    : walletApi.getReceiptImageUrl(transaction.id);
+  React.useEffect(() => {
+    if (!transaction) {
+      setBlobUrl(null);
+      return;
+    }
+    let objectUrl: string | null = null;
+    walletApi
+      .fetchReceiptBlobUrl(transaction.receiptUrl ?? transaction.id)
+      .then((url) => {
+        objectUrl = url;
+        setBlobUrl(url);
+      })
+      .catch(() => setBlobUrl(null));
+
+    return () => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [transaction]);
+
+  if (!transaction) return null;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -68,7 +85,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ transaction, onClose
         )}
 
         <div className="receipt-image-frame">
-          <img src={imageUrl} alt={`Receipt for ${transaction.referenceCode}`} />
+          {blobUrl ? (
+            <img src={blobUrl} alt={`Receipt for ${transaction.referenceCode}`} />
+          ) : (
+            <p className="card-subtitle">Loading receipt...</p>
+          )}
         </div>
       </div>
     </div>

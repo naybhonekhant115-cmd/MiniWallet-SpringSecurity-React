@@ -1,1 +1,44 @@
-.metadata
+# Eclipse / STS / IDE
+.metadata/
+.settings/
+backend/.settings/
+.classpath
+backend/.classpath
+.project
+backend/.project
+.factorypath
+backend/.factorypath
+*.iml
+.idea/
+.vscode/
+
+# Backend build & runtime uploads
+backend/target/
+backend/uploads/
+target/
+uploads/
+*.class
+*.jar
+*.war
+
+# Frontend dependencies & build
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+*.jks
+*.p12
+
+# Logs & OS files
+logs/
+backend/logs/
+*.log
+.DS_Store
+Thumbs.db

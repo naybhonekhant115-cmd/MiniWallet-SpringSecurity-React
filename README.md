@@ -21,7 +21,7 @@ Full-stack **Mini Wallet Web Application** built with **Spring Boot 3 (Java 21 +
 ## Project Structure
 
 ```text
-├── backend/     # Spring Boot 3.4.3 (Java 21, Maven, Spring Web, Data JPA, Validation, MySQL)
+├── backend/     # Spring Boot 4.2 (Java 21, Maven, Spring Web, Data JPA, Validation, MySQL)
 ├── frontend/    # React 18 (Vite, TypeScript, React Router v6, Axios, Lucide React, Plain CSS)
 └── README.md
 ```
